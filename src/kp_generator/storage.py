@@ -26,11 +26,13 @@ _UNDERSCORE_RE = re.compile(r"_+")
 def sanitize_name(name: str) -> str:
     """Return a Windows-safe folder or file stem for a company name.
 
-    Forbidden punctuation, control characters and typographic quotes are
-    removed, whitespace becomes underscores, reserved device names get a
-    trailing underscore, and the result is truncated to 80 characters.
+    Whitespace, including line breaks from Excel cells, becomes underscores.
+    Other control characters, forbidden punctuation and typographic quotes
+    are removed. Reserved device names get a trailing underscore, and the
+    result is truncated to 80 characters.
     """
-    cleaned = "".join(char for char in name if _is_allowed_char(char))
+    normalized = "".join(" " if char.isspace() else char for char in name)
+    cleaned = "".join(char for char in normalized if _is_allowed_char(char))
     cleaned = _SPACE_RE.sub(" ", cleaned).strip()
     cleaned = cleaned.replace(" ", "_")
     cleaned = _UNDERSCORE_RE.sub("_", cleaned)
