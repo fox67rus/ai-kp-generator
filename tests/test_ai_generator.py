@@ -375,3 +375,39 @@ def test_generate_proposal_maps_sdk_errors(error: Exception, match: str) -> None
         generate_proposal(_client(), openai_client=openai_client, model="test-model")
 
     assert _FAKE_API_KEY not in str(exc_info.value)
+
+
+def test_generate_proposal_includes_redacted_status_error_detail() -> None:
+    leaked_token = "sk-leakedtoken99"
+    openai_client = _fake_openai()
+    openai_client.chat.completions.parse.side_effect = APIStatusError(
+        f"model not found {leaked_token}",
+        response=_http_response(400),
+        body=None,
+    )
+
+    with pytest.raises(GenerationError) as exc_info:
+        generate_proposal(_client(), openai_client=openai_client, model="test-model")
+
+    message = str(exc_info.value)
+    assert "400" in message
+    assert "model not found" in message
+    assert leaked_token not in message
+    assert "sk-***" in message
+    assert _FAKE_API_KEY not in message
+
+
+def test_generate_proposal_auth_error_does_not_echo_server_text() -> None:
+    openai_client = _fake_openai()
+    openai_client.chat.completions.parse.side_effect = AuthenticationError(
+        f"invalid api key {_FAKE_API_KEY}",
+        response=_http_response(401),
+        body=None,
+    )
+
+    with pytest.raises(GenerationError, match="аутентификации") as exc_info:
+        generate_proposal(_client(), openai_client=openai_client, model="test-model")
+
+    message = str(exc_info.value)
+    assert "invalid api key" not in message
+    assert _FAKE_API_KEY not in message

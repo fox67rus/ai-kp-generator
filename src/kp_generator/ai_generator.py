@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from decimal import ROUND_DOWN, Decimal
 from typing import Any
 
@@ -26,6 +27,8 @@ _DRY_RUN_STAGE_SHARES = (Decimal("0.30"), Decimal("0.50"))
 _WHOLE_RUBLE = Decimal("1")
 _OPENAI_TIMEOUT_SECONDS = 60
 _OPENAI_MAX_RETRIES = 2
+_API_ERROR_DETAIL_LIMIT = 300
+_API_KEY_RE = re.compile(r"sk-[A-Za-z0-9_\-]{8,}")
 
 SYSTEM_PROMPT = """\
 Ты составляешь персональное коммерческое предложение (КП) на русском языке \
@@ -219,7 +222,7 @@ def _parse_proposal(
             "Превышен лимит запросов OpenAI API (429). Повторите попытку позже."
         ) from exc
     except APIStatusError as exc:
-        raise GenerationError(f"OpenAI API вернул ошибку со статусом {exc.status_code}.") from exc
+        raise GenerationError(_status_error_message(exc)) from exc
     except LengthFinishReasonError as exc:
         raise GenerationError("Ответ модели обрезан: достигнут лимит длины.") from exc
     except ContentFilterFinishReasonError as exc:
@@ -282,6 +285,24 @@ def _correction_message(
         "Исправь предложение: total_cost должен быть равен сумме цен этапов "
         f"и не превышать бюджет {client.budget}."
     )
+
+
+def _status_error_message(exc: APIStatusError) -> str:
+    """Build a Russian API status error, including a redacted server detail."""
+    detail = _safe_api_error_detail(exc.message)
+    if detail:
+        return f"OpenAI API вернул ошибку со статусом {exc.status_code}: {detail}"
+    return f"OpenAI API вернул ошибку со статусом {exc.status_code}."
+
+
+def _safe_api_error_detail(message: str | None) -> str:
+    """Redact API-key-like tokens and truncate server error text."""
+    if not message:
+        return ""
+    redacted = _API_KEY_RE.sub("sk-***", message.strip())
+    if len(redacted) <= _API_ERROR_DETAIL_LIMIT:
+        return redacted
+    return redacted[:_API_ERROR_DETAIL_LIMIT].rstrip() + "…"
 
 
 def _proposal_budget_issues(proposal: ProposalContent, client: Client) -> list[str]:
