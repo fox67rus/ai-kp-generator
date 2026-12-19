@@ -1,19 +1,79 @@
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
+from pypdf import PdfReader
 from reportlab.lib import fonts as rl_fonts
 from reportlab.pdfbase import pdfmetrics
 
+from kp_generator.ai_generator import dry_run_proposal
+from kp_generator.loader import load_clients
+from kp_generator.models import Client, ProposalContent, WorkStage
 from kp_generator.pdf_builder import (
     FONT_BOLD,
     FONT_REGULAR,
     PdfBuildError,
+    build_pdf,
     format_money,
     register_fonts,
 )
 
 _FONTS_DIR = Path(__file__).resolve().parents[1] / "fonts"
+_SAMPLE_CSV = Path(__file__).resolve().parents[1] / "data" / "sample_clients.csv"
+_ON_DATE = date(2026, 12, 19)
+
+
+def _client(**overrides: object) -> Client:
+    data: dict[str, object] = {
+        "company_name": "ООО Тест",
+        "contact_person": "Иван Петров",
+        "needs": "Автоматизация обработки заявок",
+        "budget": Decimal("500000"),
+    }
+    data.update(overrides)
+    return Client.model_validate(data)
+
+
+def _proposal(client: Client | None = None, **overrides: object) -> ProposalContent:
+    source = client or _client()
+    proposal = dry_run_proposal(source)
+    if not overrides:
+        return proposal
+    payload = proposal.model_dump()
+    payload.update(overrides)
+    return ProposalContent.model_validate(payload)
+
+
+def _extract_text(pdf_path: Path) -> str:
+    reader = PdfReader(str(pdf_path))
+    return "\n".join(page.extract_text() or "" for page in reader.pages)
+
+
+def _page_font_names(page: object) -> list[str]:
+    resources = page.get("/Resources")  # type: ignore[union-attr]
+    if resources is None:
+        return []
+    resources = resources.get_object()
+    fonts = resources.get("/Font")
+    if fonts is None:
+        return []
+    fonts = fonts.get_object()
+    names: list[str] = []
+    for key in fonts:
+        font = fonts[key].get_object()
+        base = font.get("/BaseFont")
+        if base is not None:
+            names.append(str(base))
+        descendants = font.get("/DescendantFonts")
+        if descendants is None:
+            continue
+        for descendant in descendants:
+            descendant_font = descendant.get_object()
+            descendant_base = descendant_font.get("/BaseFont")
+            if descendant_base is not None:
+                names.append(str(descendant_base))
+    return names
 
 
 @pytest.mark.parametrize(
@@ -57,3 +117,148 @@ def test_register_fonts_missing_dir_raises(tmp_path: Path) -> None:
         register_fonts(missing_dir)
 
     assert str(missing_dir / "DejaVuSans.ttf") in str(exc_info.value)
+
+
+def test_build_pdf_creates_non_empty_pdf(tmp_path: Path) -> None:
+    client = _client()
+    proposal = _proposal(client)
+    output_path = tmp_path / "proposal.pdf"
+
+    result = build_pdf(
+        client,
+        proposal,
+        output_path,
+        fonts_dir=_FONTS_DIR,
+        on_date=_ON_DATE,
+    )
+
+    assert result == output_path
+    data = output_path.read_bytes()
+    assert data.startswith(b"%PDF")
+    assert len(data) > 0
+
+
+def test_build_pdf_extracted_text_contains_cyrillic_and_footer(tmp_path: Path) -> None:
+    loaded = load_clients(_SAMPLE_CSV)
+    client = loaded.clients[0]
+    proposal = dry_run_proposal(client)
+    output_path = tmp_path / "sample.pdf"
+
+    build_pdf(client, proposal, output_path, fonts_dir=_FONTS_DIR, on_date=_ON_DATE)
+
+    text = _extract_text(output_path)
+    assert client.company_name in text
+    assert client.contact_person in text
+    assert "Итого" in text
+    assert format_money(proposal.total_cost) in text
+    assert "Страница 1" in text
+    assert "19.12.2026" in text
+    assert "Сформировано 19.12.2026" in text
+
+
+def test_build_pdf_embeds_dejavu_fonts(tmp_path: Path) -> None:
+    client = _client()
+    proposal = _proposal(client)
+    output_path = tmp_path / "fonts.pdf"
+
+    build_pdf(client, proposal, output_path, fonts_dir=_FONTS_DIR, on_date=_ON_DATE)
+
+    reader = PdfReader(str(output_path))
+    font_names = [name for page in reader.pages for name in _page_font_names(page)]
+    assert font_names
+    assert any("DejaVu" in name for name in font_names)
+
+
+def test_build_pdf_escapes_special_characters(tmp_path: Path) -> None:
+    client = _client(
+        company_name='Рога & Копыта <МСК> "Центр"',
+        contact_person='Анна "И" <Тест>',
+        needs='Интеграция A & B <важно> и "срочно"',
+    )
+    proposal = _proposal(client)
+    output_path = tmp_path / "special.pdf"
+
+    build_pdf(client, proposal, output_path, fonts_dir=_FONTS_DIR, on_date=_ON_DATE)
+
+    text = _extract_text(output_path)
+    assert "Рога & Копыта <МСК>" in text
+    assert '"Центр"' in text
+    assert "A & B" in text
+    assert "<важно>" in text
+    assert '"срочно"' in text
+
+
+def test_build_pdf_long_text_is_multipage_with_footer_on_each_page(tmp_path: Path) -> None:
+    long_needs = ("Очень длинное описание потребности клиента. " * 80).strip()
+    long_description = ("Подробное описание этапа работ с деталями внедрения. " * 40).strip()
+    client = _client(needs=long_needs)
+    base = dry_run_proposal(client)
+    stages = [
+        WorkStage(
+            name=stage.name,
+            description=long_description,
+            duration=stage.duration,
+            price=stage.price,
+        )
+        for stage in base.stages
+    ]
+    proposal = _proposal(
+        client,
+        problem_summary=long_needs,
+        solution=long_needs,
+        greeting=long_needs,
+        stages=stages,
+        benefits=[long_needs, long_description],
+        call_to_action=long_needs,
+    )
+    output_path = tmp_path / "long.pdf"
+
+    build_pdf(client, proposal, output_path, fonts_dir=_FONTS_DIR, on_date=_ON_DATE)
+
+    reader = PdfReader(str(output_path))
+    assert len(reader.pages) >= 2
+    for index, page in enumerate(reader.pages, start=1):
+        text = page.extract_text() or ""
+        assert f"Страница {index}" in text
+        assert "Сформировано 19.12.2026" in text
+
+
+def test_build_pdf_creates_parent_directories(tmp_path: Path) -> None:
+    client = _client()
+    proposal = _proposal(client)
+    output_path = tmp_path / "nested" / "company" / "proposal.pdf"
+
+    build_pdf(client, proposal, output_path, fonts_dir=_FONTS_DIR, on_date=_ON_DATE)
+
+    assert output_path.is_file()
+    assert output_path.stat().st_size > 0
+
+
+def test_build_pdf_missing_fonts_raises(tmp_path: Path) -> None:
+    client = _client()
+    proposal = _proposal(client)
+    missing_dir = tmp_path / "missing-fonts"
+
+    with pytest.raises(PdfBuildError, match="DejaVuSans.ttf") as exc_info:
+        build_pdf(
+            client,
+            proposal,
+            tmp_path / "out.pdf",
+            fonts_dir=missing_dir,
+            on_date=_ON_DATE,
+        )
+
+    assert str(missing_dir / "DejaVuSans.ttf") in str(exc_info.value)
+
+
+def test_build_pdf_sets_metadata(tmp_path: Path) -> None:
+    client = _client()
+    proposal = _proposal(client)
+    output_path = tmp_path / "meta.pdf"
+
+    build_pdf(client, proposal, output_path, fonts_dir=_FONTS_DIR, on_date=_ON_DATE)
+
+    reader = PdfReader(str(output_path))
+    assert reader.metadata is not None
+    assert reader.metadata.title == proposal.title
+    assert reader.metadata.author == "ai-kp-generator"
