@@ -4,15 +4,45 @@ from __future__ import annotations
 
 from decimal import ROUND_DOWN, Decimal
 
+from openai import OpenAI
+
+from kp_generator.config import Settings
 from kp_generator.models import Client, ProposalContent, WorkStage
 
 _DRY_RUN_BUDGET_SHARE = Decimal("0.90")
 _DRY_RUN_STAGE_SHARES = (Decimal("0.30"), Decimal("0.50"))
 _WHOLE_RUBLE = Decimal("1")
+_OPENAI_TIMEOUT_SECONDS = 60
+_OPENAI_MAX_RETRIES = 2
 
 
 class GenerationError(Exception):
     """Raised when a proposal cannot be generated."""
+
+
+def create_openai_client(settings: Settings) -> OpenAI:
+    """Build an OpenAI client from settings.
+
+    Raises ``GenerationError`` when ``OPENAI_API_KEY`` or ``OPENAI_MODEL`` is
+    missing. ``base_url`` is passed only when ``OPENAI_BASE_URL`` is set.
+    """
+    if settings.openai_api_key is None:
+        raise GenerationError(
+            "Не задан OPENAI_API_KEY. Укажите ключ API в переменной окружения OPENAI_API_KEY."
+        )
+    if settings.openai_model is None:
+        raise GenerationError(
+            "Не задан OPENAI_MODEL. Укажите модель в переменной окружения OPENAI_MODEL."
+        )
+
+    client_kwargs: dict[str, object] = {
+        "api_key": settings.openai_api_key.get_secret_value(),
+        "timeout": _OPENAI_TIMEOUT_SECONDS,
+        "max_retries": _OPENAI_MAX_RETRIES,
+    }
+    if settings.openai_base_url is not None:
+        client_kwargs["base_url"] = settings.openai_base_url
+    return OpenAI(**client_kwargs)
 
 
 def dry_run_proposal(client: Client) -> ProposalContent:
