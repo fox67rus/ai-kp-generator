@@ -1,12 +1,30 @@
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
+import httpx2
 import pytest
-from pydantic import SecretStr
+from openai import (
+    APIConnectionError,
+    APIStatusError,
+    APITimeoutError,
+    AuthenticationError,
+    ContentFilterFinishReasonError,
+    LengthFinishReasonError,
+    RateLimitError,
+)
+from pydantic import SecretStr, ValidationError
 
-from kp_generator.ai_generator import GenerationError, create_openai_client, dry_run_proposal
+from kp_generator.ai_generator import (
+    GenerationError,
+    build_messages,
+    create_openai_client,
+    dry_run_proposal,
+    generate_proposal,
+)
 from kp_generator.config import Settings
-from kp_generator.models import Client, ProposalContent
+from kp_generator.models import Client, ProposalContent, WorkStage
 
 _FAKE_API_KEY = "sk-fake-test-key-do-not-leak"
 _SETTINGS_ENV_VARS = (
@@ -139,3 +157,171 @@ def test_create_openai_client_omits_base_url_when_unset(isolated_settings_env: P
     assert "api.openai.com" in str(client.base_url)
     assert client.timeout == 60
     assert client.max_retries == 2
+
+
+def _stage(**overrides: object) -> WorkStage:
+    data: dict[str, object] = {
+        "name": "Анализ",
+        "description": "Сбор требований и аудит текущих процессов",
+        "duration": "1 неделя",
+        "price": Decimal("100000"),
+    }
+    data.update(overrides)
+    return WorkStage.model_validate(data)
+
+
+def _proposal(**overrides: object) -> ProposalContent:
+    data: dict[str, object] = {
+        "title": "Коммерческое предложение для ООО Тест",
+        "greeting": "Здравствуйте, Иван Петров!",
+        "problem_summary": "Нужна CRM.",
+        "solution": "Внедрим CRM под задачи компании.",
+        "stages": [
+            _stage(name="Этап 1", price=Decimal("100000")),
+            _stage(name="Этап 2", price=Decimal("150000")),
+            _stage(name="Этап 3", price=Decimal("50000")),
+        ],
+        "total_cost": Decimal("300000"),
+        "benefits": ["Прозрачные сроки", "Понятная стоимость"],
+        "call_to_action": "Давайте согласуем следующий шаг.",
+    }
+    data.update(overrides)
+    return ProposalContent.model_validate(data)
+
+
+def _completion(
+    *,
+    parsed: ProposalContent | None = None,
+    refusal: str | None = None,
+    content: str | None = None,
+) -> SimpleNamespace:
+    message = SimpleNamespace(parsed=parsed, refusal=refusal, content=content)
+    return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+
+def _fake_openai(completion: object | None = None) -> MagicMock:
+    client = MagicMock()
+    if completion is not None:
+        client.chat.completions.parse.return_value = completion
+    return client
+
+
+def _http_request() -> httpx2.Request:
+    return httpx2.Request("POST", "https://api.openai.com/v1/chat/completions")
+
+
+def _http_response(status_code: int) -> httpx2.Response:
+    return httpx2.Response(status_code, request=_http_request())
+
+
+def test_build_messages_include_client_data() -> None:
+    client = _client()
+
+    messages = build_messages(client)
+
+    assert messages[0]["role"] == "system"
+    user_text = messages[1]["content"]
+    assert client.contact_person in user_text
+    assert client.needs in user_text
+    assert str(client.budget) in user_text
+    assert client.company_name in user_text
+
+
+def test_generate_proposal_success_path() -> None:
+    client = _client()
+    proposal = _proposal()
+    openai_client = _fake_openai(_completion(parsed=proposal, content=proposal.model_dump_json()))
+
+    result = generate_proposal(client, openai_client=openai_client, model="test-model")
+
+    assert result == proposal
+    openai_client.chat.completions.parse.assert_called_once()
+    kwargs = openai_client.chat.completions.parse.call_args.kwargs
+    assert kwargs["model"] == "test-model"
+    assert kwargs["response_format"] is ProposalContent
+    assert "temperature" not in kwargs
+    messages_text = str(kwargs["messages"])
+    assert client.contact_person in messages_text
+    assert client.needs in messages_text
+    assert str(client.budget) in messages_text
+
+
+def test_generate_proposal_refusal_raises_generation_error() -> None:
+    openai_client = _fake_openai(_completion(parsed=None, refusal="Не могу помочь с этим запросом"))
+
+    with pytest.raises(GenerationError, match="отказалась") as exc_info:
+        generate_proposal(_client(), openai_client=openai_client, model="test-model")
+
+    assert "Не могу помочь с этим запросом" in str(exc_info.value)
+    assert _FAKE_API_KEY not in str(exc_info.value)
+
+
+def test_generate_proposal_parsed_none_raises_generation_error() -> None:
+    openai_client = _fake_openai(_completion(parsed=None, refusal=None))
+
+    with pytest.raises(GenerationError, match="структурированное"):
+        generate_proposal(_client(), openai_client=openai_client, model="test-model")
+
+
+def test_generate_proposal_over_budget_raises_generation_error() -> None:
+    over_budget = _proposal(
+        stages=[
+            _stage(name="Этап 1", price=Decimal("200000")),
+            _stage(name="Этап 2", price=Decimal("200000")),
+            _stage(name="Этап 3", price=Decimal("200000")),
+        ],
+        total_cost=Decimal("600000"),
+    )
+    openai_client = _fake_openai(_completion(parsed=over_budget))
+
+    with pytest.raises(GenerationError, match="600000") as exc_info:
+        generate_proposal(_client(), openai_client=openai_client, model="test-model")
+
+    assert "500000" in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    ("error", "match"),
+    [
+        (APIConnectionError(request=_http_request()), "подключиться"),
+        (APITimeoutError(_http_request()), "время ожидания"),
+        (
+            AuthenticationError(
+                f"invalid api key {_FAKE_API_KEY}",
+                response=_http_response(401),
+                body=None,
+            ),
+            "аутентификации",
+        ),
+        (
+            RateLimitError(
+                f"rate limited {_FAKE_API_KEY}",
+                response=_http_response(429),
+                body=None,
+            ),
+            "лимит",
+        ),
+        (
+            APIStatusError(
+                f"server error {_FAKE_API_KEY}",
+                response=_http_response(500),
+                body=None,
+            ),
+            "500",
+        ),
+        (LengthFinishReasonError(completion=MagicMock(usage=None)), "лимит длины"),
+        (ContentFilterFinishReasonError(), "фильтром"),
+        (
+            ValidationError.from_exception_data("ProposalContent", []),
+            "схеме",
+        ),
+    ],
+)
+def test_generate_proposal_maps_sdk_errors(error: Exception, match: str) -> None:
+    openai_client = _fake_openai()
+    openai_client.chat.completions.parse.side_effect = error
+
+    with pytest.raises(GenerationError, match=match) as exc_info:
+        generate_proposal(_client(), openai_client=openai_client, model="test-model")
+
+    assert _FAKE_API_KEY not in str(exc_info.value)
