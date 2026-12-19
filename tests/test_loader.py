@@ -203,3 +203,16 @@ def test_xlsx_extension_is_case_insensitive(tmp_path: Path) -> None:
     assert len(result.clients) == 1
     assert result.clients[0].company_name == "ИП Сидоров / Автоматика"
     assert result.clients[0].budget == Decimal("1200000")
+
+
+def test_sample_clients_csv_loads_five_valid_clients() -> None:
+    path = Path(__file__).resolve().parents[1] / "data" / "sample_clients.csv"
+
+    result = load_clients(path)
+
+    assert len(result.clients) == 5
+    assert result.errors == []
+    names = [client.company_name for client in result.clients]
+    assert any('"' in name for name in names)
+    assert any("/" in name for name in names)
+    assert all(client.budget > 0 for client in result.clients)
