@@ -151,7 +151,35 @@ def test_proposal_content_strict_json_schema() -> None:
     assert schema["properties"]["stages"]["minItems"] == 3
     assert schema["properties"]["stages"]["maxItems"] == 4
 
+    total_cost_schema = schema["properties"]["total_cost"]
+    assert total_cost_schema["type"] == "number"
+    assert total_cost_schema["minimum"] == 0
+    assert "anyOf" not in total_cost_schema
+
+    price_schema = schema["$defs"]["WorkStage"]["properties"]["price"]
+    assert price_schema["type"] == "number"
+    assert price_schema["minimum"] == 0
+    assert "anyOf" not in price_schema
+
     tool = openai.pydantic_function_tool(ProposalContent)
     assert tool["type"] == "function"
     assert tool["function"]["strict"] is True
     assert tool["function"]["parameters"]["additionalProperties"] is False
+
+
+def test_proposal_parses_json_number_as_decimal() -> None:
+    payload = _proposal(
+        total_cost=150000.5,
+        stages=[
+            _stage(name="Этап 1", price=150000.5),
+            _stage(name="Этап 2"),
+            _stage(name="Этап 3"),
+        ],
+    )
+
+    proposal = ProposalContent.model_validate(payload)
+
+    assert proposal.total_cost == Decimal("150000.5")
+    assert isinstance(proposal.total_cost, Decimal)
+    assert proposal.stages[0].price == Decimal("150000.5")
+    assert isinstance(proposal.stages[0].price, Decimal)

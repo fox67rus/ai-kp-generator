@@ -3,9 +3,15 @@
 from decimal import Decimal
 from typing import Annotated
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, WithJsonSchema
 
 NonEmptyStr = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+# Keep Decimal in Python, but expose a plain number in the OpenAI JSON schema.
+Money = Annotated[
+    Decimal,
+    Field(ge=0),
+    WithJsonSchema({"type": "number", "minimum": 0}),
+]
 
 
 class Client(BaseModel):
@@ -24,7 +30,7 @@ class WorkStage(BaseModel):
     name: NonEmptyStr = Field(description="Название этапа работ")
     description: NonEmptyStr = Field(description="Краткое описание этапа")
     duration: NonEmptyStr = Field(description='Срок выполнения этапа, например "2 недели"')
-    price: Decimal = Field(ge=0, description="Стоимость этапа в рублях")
+    price: Money = Field(description="Стоимость этапа в рублях")
 
 
 class ProposalContent(BaseModel):
@@ -41,7 +47,7 @@ class ProposalContent(BaseModel):
         max_length=4,
         description="Этапы работ: от 3 до 4 шагов со сроками и ценами",
     )
-    total_cost: Decimal = Field(ge=0, description="Итоговая стоимость предложения в рублях")
+    total_cost: Money = Field(description="Итоговая стоимость предложения в рублях")
     benefits: list[NonEmptyStr] = Field(
         min_length=1,
         description="Ключевые преимущества предложения для клиента",
