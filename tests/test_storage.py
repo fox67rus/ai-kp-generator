@@ -1,9 +1,12 @@
+from datetime import date
 from pathlib import Path
 
 import pytest
 
 from kp_generator.loader import load_clients
-from kp_generator.storage import sanitize_name
+from kp_generator.storage import build_output_path, sanitize_name
+
+_ON_DATE = date(2026, 12, 19)
 
 _FORBIDDEN_IN_RESULT = '<>:"/\\|?*«»“”„'
 
@@ -68,3 +71,46 @@ def test_sample_clients_sanitize_to_safe_non_empty_names() -> None:
         assert safe
         assert all(char not in _FORBIDDEN_IN_RESULT for char in safe)
         assert all(ord(char) >= 32 for char in safe)
+
+
+def test_build_output_path_creates_folder_and_uses_date(tmp_path: Path) -> None:
+    output_dir = tmp_path / "output"
+
+    path = build_output_path(output_dir, 'ООО "ТехноСтрой"', _ON_DATE)
+
+    assert path == output_dir / "ООО_ТехноСтрой" / "KP_ООО_ТехноСтрой_2026-12-19.pdf"
+    assert path.parent.is_dir()
+    assert not path.exists()
+    assert path.resolve().is_relative_to(output_dir.resolve())
+
+
+def test_build_output_path_adds_numeric_suffix_when_files_exist(tmp_path: Path) -> None:
+    output_dir = tmp_path / "output"
+    first = build_output_path(output_dir, "АО Северный Контур", _ON_DATE)
+    first.write_bytes(b"")
+
+    second = build_output_path(output_dir, "АО Северный Контур", _ON_DATE)
+    second.write_bytes(b"")
+    third = build_output_path(output_dir, "АО Северный Контур", _ON_DATE)
+
+    assert first.name == "KP_АО_Северный_Контур_2026-12-19.pdf"
+    assert second.name == "KP_АО_Северный_Контур_2026-12-19_2.pdf"
+    assert third.name == "KP_АО_Северный_Контур_2026-12-19_3.pdf"
+    assert first.exists()
+    assert second.exists()
+    assert not third.exists()
+
+
+def test_build_output_path_uses_different_folders_for_different_companies(
+    tmp_path: Path,
+) -> None:
+    output_dir = tmp_path / "output"
+
+    first = build_output_path(output_dir, 'ООО "ТехноСтрой"', _ON_DATE)
+    second = build_output_path(output_dir, "ИП Сидоров / Автоматика", _ON_DATE)
+
+    assert first.parent != second.parent
+    assert first.parent.name == "ООО_ТехноСтрой"
+    assert second.parent.name == "ИП_Сидоров_Автоматика"
+    assert first.resolve().is_relative_to(output_dir.resolve())
+    assert second.resolve().is_relative_to(output_dir.resolve())

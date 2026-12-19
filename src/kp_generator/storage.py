@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from datetime import date
+from pathlib import Path
 
 _FORBIDDEN_CHARS = frozenset('<>:"/\\|?*«»“”„')
 _RESERVED_NAMES = frozenset(
@@ -36,6 +38,27 @@ def sanitize_name(name: str) -> str:
     cleaned = cleaned[:_MAX_NAME_LENGTH].rstrip("_.")
     cleaned = _escape_reserved_name(cleaned)
     return cleaned or _FALLBACK_NAME
+
+
+def build_output_path(output_dir: Path, company_name: str, on_date: date) -> Path:
+    """Return a unique PDF path inside a per-company folder.
+
+    The company folder is created with ``mkdir(parents=True, exist_ok=True)``.
+    The PDF file itself is not created here (``pdf_builder`` writes it later);
+    uniqueness is checked by existence at call time, so an existing file is
+    never overwritten: ``_2``, ``_3``, ... are appended instead.
+    """
+    safe_name = sanitize_name(company_name)
+    company_dir = Path(output_dir) / safe_name
+    company_dir.mkdir(parents=True, exist_ok=True)
+
+    date_stamp = on_date.isoformat()
+    candidate = company_dir / f"KP_{safe_name}_{date_stamp}.pdf"
+    suffix = 2
+    while candidate.exists():
+        candidate = company_dir / f"KP_{safe_name}_{date_stamp}_{suffix}.pdf"
+        suffix += 1
+    return candidate
 
 
 def _is_allowed_char(char: str) -> bool:
