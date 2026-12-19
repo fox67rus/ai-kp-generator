@@ -18,7 +18,6 @@ _SPACE_CHARS = (" ", "\u00a0", "\u202f", "\u2009")
 _CURRENCY_RE = re.compile(r"(?i)(?:₽|рублей|рубля|руб\.?|rub)")
 _THOUSANDS_RE = re.compile(r"(?i)(?:тыс\.?|млн\.?|миллион(?:а|ов)?)")
 _RANGE_RE = re.compile(r"\d\s*[-–—]\s*\d")
-_NUMBER_RE = re.compile(r"^[+-]?\d+(?:[.,]\d+)?$")
 _HEADER_SPACE_RE = re.compile(r"\s+")
 
 _REQUIRED_FIELDS = ("company_name", "contact_person", "needs", "budget")
@@ -74,9 +73,9 @@ class LoadResult:
 def parse_budget(value: str) -> Decimal:
     """Parse a budget string into a positive Decimal amount.
 
-    Accepts values such as ``500000``, ``500 000 ₽``, ``1 200 000,50`` and
-    ``RUB 300000``. Raises ``ValueError`` for empty strings, non-numeric text,
-    ranges, zero and negative amounts.
+    Accepts values such as ``500000``, ``500 000 ₽``, ``1 200 000,50``,
+    ``500.000`` and ``RUB 300000``. Raises ``ValueError`` for empty strings,
+    non-numeric text, ranges, ambiguous separators, zero and negative amounts.
     """
     text = value.strip()
     if not text:
@@ -91,17 +90,96 @@ def parse_budget(value: str) -> Decimal:
     for char in _SPACE_CHARS:
         cleaned = cleaned.replace(char, "")
     cleaned = _CURRENCY_RE.sub("", cleaned).strip()
-    if not cleaned or not _NUMBER_RE.fullmatch(cleaned):
-        raise ValueError(f"Не удалось разобрать бюджет: {value!r}")
-
     try:
-        amount = Decimal(cleaned.replace(",", "."))
-    except InvalidOperation as exc:
+        normalized = _normalize_budget_number(cleaned)
+        amount = Decimal(normalized)
+    except (InvalidOperation, ValueError) as exc:
         raise ValueError(f"Не удалось разобрать бюджет: {value!r}") from exc
 
     if amount <= 0:
         raise ValueError("Бюджет должен быть больше нуля")
     return amount
+
+
+def _normalize_budget_number(cleaned: str) -> str:
+    """Convert a cleaned budget token into a Decimal-compatible string."""
+    if not cleaned:
+        raise ValueError("empty budget number")
+
+    sign = ""
+    body = cleaned
+    if body[0] in "+-":
+        sign = body[0]
+        body = body[1:]
+    if not body or any(char not in "0123456789.," for char in body):
+        raise ValueError("malformed budget number")
+
+    has_dot = "." in body
+    has_comma = "," in body
+    if has_dot and has_comma:
+        return sign + _normalize_mixed_separators(body)
+    if has_dot or has_comma:
+        separator = "." if has_dot else ","
+        return sign + _normalize_single_separator(body, separator)
+    if not body.isdigit():
+        raise ValueError("malformed budget number")
+    return sign + body
+
+
+def _normalize_mixed_separators(body: str) -> str:
+    """Parse a number that uses one separator for thousands and the other for decimals."""
+    last_dot = body.rfind(".")
+    last_comma = body.rfind(",")
+    if last_dot > last_comma:
+        decimal_sep, thousands_sep = ".", ","
+    else:
+        decimal_sep, thousands_sep = ",", "."
+
+    whole, fraction = body.rsplit(decimal_sep, 1)
+    if decimal_sep in whole or not fraction.isdigit() or not 1 <= len(fraction) <= 2:
+        raise ValueError("malformed budget number")
+    digits = _digits_from_thousands(whole, thousands_sep)
+    return f"{digits}.{fraction}"
+
+
+def _normalize_single_separator(body: str, separator: str) -> str:
+    """Parse a number that uses only '.' or only ','."""
+    parts = body.split(separator)
+    if any(not part.isdigit() for part in parts):
+        raise ValueError("malformed budget number")
+
+    if len(parts) == 2:
+        whole, fraction = parts
+        if 1 <= len(fraction) <= 2:
+            return f"{whole}.{fraction}"
+        if len(fraction) == 3 and 1 <= len(whole) <= 3:
+            return whole + fraction
+        raise ValueError("ambiguous or malformed budget number")
+
+    if not _is_thousands_groups(parts):
+        raise ValueError("malformed budget number")
+    return "".join(parts)
+
+
+def _digits_from_thousands(whole: str, separator: str) -> str:
+    """Strip a thousands separator after validating group sizes."""
+    if separator not in whole:
+        if not whole.isdigit():
+            raise ValueError("malformed budget number")
+        return whole
+    parts = whole.split(separator)
+    if not _is_thousands_groups(parts):
+        raise ValueError("malformed budget number")
+    return "".join(parts)
+
+
+def _is_thousands_groups(parts: list[str]) -> bool:
+    """Return True when parts form 1-3 digits followed by groups of exactly 3."""
+    if len(parts) < 2 or any(not part.isdigit() for part in parts):
+        return False
+    if not 1 <= len(parts[0]) <= 3:
+        return False
+    return all(len(part) == 3 for part in parts[1:])
 
 
 def load_clients(path: Path) -> LoadResult:

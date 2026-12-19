@@ -31,6 +31,15 @@ def _write_csv(path: Path, content: str, encoding: str = "utf-8") -> Path:
         ("1200000.50", Decimal("1200000.50")),
         ("RUB 300000", Decimal("300000")),
         ("  350000  ", Decimal("350000")),
+        ("500.000", Decimal("500000")),
+        ("500,000", Decimal("500000")),
+        ("1.200.000", Decimal("1200000")),
+        ("1,200,000", Decimal("1200000")),
+        ("1.200.000,50", Decimal("1200000.50")),
+        ("1,200,000.50", Decimal("1200000.50")),
+        ("1200000.5", Decimal("1200000.5")),
+        ("750000.50", Decimal("750000.50")),
+        ("750000.5", Decimal("750000.5")),
     ],
 )
 def test_parse_budget_accepts_common_formats(raw: str, expected: Decimal) -> None:
@@ -51,6 +60,9 @@ def test_parse_budget_accepts_common_formats(raw: str, expected: Decimal) -> Non
         "0,00",
         "-100",
         "-500 000 ₽",
+        "1,20,000",
+        "500.0000",
+        "1.200,000.5",
     ],
 )
 def test_parse_budget_rejects_invalid_values(raw: str) -> None:
