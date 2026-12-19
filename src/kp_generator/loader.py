@@ -19,6 +19,10 @@ _CURRENCY_RE = re.compile(r"(?i)(?:₽|рублей|рубля|руб\.?|rub)")
 _THOUSANDS_RE = re.compile(r"(?i)(?:тыс\.?|млн\.?|миллион(?:а|ов)?)")
 _RANGE_RE = re.compile(r"\d\s*[-–—]\s*\d")
 _HEADER_SPACE_RE = re.compile(r"\s+")
+_UTF8_CSV_ERROR = (
+    "Файл должен быть в кодировке UTF-8: {path}. "
+    "Пересохраните его как CSV UTF-8 или используйте .xlsx."
+)
 
 _REQUIRED_FIELDS = ("company_name", "contact_person", "needs", "budget")
 _FIELD_LABELS = {
@@ -221,7 +225,7 @@ def _read_csv(path: Path) -> pd.DataFrame:
     try:
         text = path.read_text(encoding="utf-8-sig")
     except UnicodeDecodeError as exc:
-        raise LoaderError(f"Не удалось прочитать файл: {path}") from exc
+        raise LoaderError(_UTF8_CSV_ERROR.format(path=path)) from exc
     except OSError as exc:
         raise LoaderError(f"Не удалось прочитать файл: {path}") from exc
 
@@ -240,7 +244,9 @@ def _read_csv(path: Path) -> pd.DataFrame:
         )
     except EmptyDataError as exc:
         raise LoaderError(f"Файл пуст: {path}") from exc
-    except (ParserError, UnicodeDecodeError, OSError, ValueError) as exc:
+    except UnicodeDecodeError as exc:
+        raise LoaderError(_UTF8_CSV_ERROR.format(path=path)) from exc
+    except (ParserError, OSError, ValueError) as exc:
         raise LoaderError(f"Не удалось прочитать файл: {path}") from exc
 
     if frame.columns.empty:

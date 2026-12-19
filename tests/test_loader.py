@@ -197,6 +197,21 @@ def test_missing_file_raises_loader_error(tmp_path: Path) -> None:
         load_clients(tmp_path / "absent.csv")
 
 
+def test_non_utf8_csv_raises_loader_error(tmp_path: Path) -> None:
+    path = tmp_path / "clients.csv"
+    path.write_bytes(
+        "Название компании;Контактное лицо;Потребности клиента;Бюджет\n"
+        "ООО Север;Анна Смирнова;Автоматизация заявок;500000\n".encode("cp1251")
+    )
+
+    with pytest.raises(LoaderError, match="UTF-8") as exc_info:
+        load_clients(path)
+
+    message = str(exc_info.value)
+    assert "CSV UTF-8" in message
+    assert ".xlsx" in message
+
+
 def test_xlsx_extension_is_case_insensitive(tmp_path: Path) -> None:
     path = tmp_path / "clients.XLSX"
     pd.DataFrame(
