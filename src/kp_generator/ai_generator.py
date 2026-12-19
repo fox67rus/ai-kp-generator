@@ -90,18 +90,36 @@ def generate_proposal(client: Client, *, openai_client: OpenAI, model: str) -> P
     """Generate a structured proposal for one client via chat.completions.parse.
 
     Does not pass ``temperature``. Maps SDK, refusal and schema errors to
-    ``GenerationError``. Checks that ``total_cost`` equals the sum of stage
-    prices and does not exceed the client budget.
+    ``GenerationError``. If ``total_cost`` does not equal the sum of stage
+    prices or exceeds the client budget, retries once with a correction
+    message that includes the actual numbers.
     """
-    proposal = _parse_proposal(
-        openai_client,
-        model=model,
-        messages=build_messages(client),
+    messages = build_messages(client)
+    last_issues: list[str] = []
+
+    for attempt in range(2):
+        proposal, assistant_content = _parse_proposal(
+            openai_client,
+            model=model,
+            messages=messages,
+        )
+        issues = _proposal_budget_issues(proposal, client)
+        if not issues:
+            return proposal
+        last_issues = issues
+        if attempt == 0:
+            messages = [
+                *messages,
+                {"role": "assistant", "content": assistant_content},
+                {
+                    "role": "user",
+                    "content": _correction_message(proposal, client, issues),
+                },
+            ]
+
+    raise GenerationError(
+        "Предложение не прошло проверку бюджета после повторного запроса: " + " ".join(last_issues)
     )
-    issues = _proposal_budget_issues(proposal, client)
-    if issues:
-        raise GenerationError("Предложение не прошло проверку бюджета: " + " ".join(issues))
-    return proposal
 
 
 def dry_run_proposal(client: Client) -> ProposalContent:
@@ -176,8 +194,8 @@ def _parse_proposal(
     *,
     model: str,
     messages: list[dict],
-) -> ProposalContent:
-    """Call structured parse and return a validated proposal."""
+) -> tuple[ProposalContent, str]:
+    """Call structured parse and return a validated proposal with assistant text."""
     try:
         completion = openai_client.chat.completions.parse(
             model=model,
@@ -213,7 +231,8 @@ def _parse_proposal(
     except APIError as exc:
         raise GenerationError("Ошибка при обращении к OpenAI API.") from exc
 
-    return _proposal_from_completion(completion)
+    proposal = _proposal_from_completion(completion)
+    return proposal, _assistant_content(completion, proposal)
 
 
 def _proposal_from_completion(completion: Any) -> ProposalContent:
@@ -238,6 +257,31 @@ def _proposal_from_completion(completion: Any) -> ProposalContent:
         raise GenerationError(
             "Ответ модели не соответствует схеме коммерческого предложения."
         ) from exc
+
+
+def _assistant_content(completion: Any, proposal: ProposalContent) -> str:
+    """Return the assistant text to replay on a budget-correction retry."""
+    content = getattr(completion.choices[0].message, "content", None)
+    if isinstance(content, str) and content.strip():
+        return content
+    return proposal.model_dump_json()
+
+
+def _correction_message(
+    proposal: ProposalContent,
+    client: Client,
+    issues: list[str],
+) -> str:
+    """Explain budget or total mismatches with the actual numbers."""
+    return (
+        "Предыдущий ответ нарушает ограничения стоимости. "
+        + " ".join(issues)
+        + f" Бюджет клиента: {client.budget}. "
+        f"Сумма этапов: {proposal.stages_total()}. "
+        f"total_cost: {proposal.total_cost}. "
+        "Исправь предложение: total_cost должен быть равен сумме цен этапов "
+        f"и не превышать бюджет {client.budget}."
+    )
 
 
 def _proposal_budget_issues(proposal: ProposalContent, client: Client) -> list[str]:

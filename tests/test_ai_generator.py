@@ -263,8 +263,8 @@ def test_generate_proposal_parsed_none_raises_generation_error() -> None:
         generate_proposal(_client(), openai_client=openai_client, model="test-model")
 
 
-def test_generate_proposal_over_budget_raises_generation_error() -> None:
-    over_budget = _proposal(
+def _over_budget_proposal() -> ProposalContent:
+    return _proposal(
         stages=[
             _stage(name="Этап 1", price=Decimal("200000")),
             _stage(name="Этап 2", price=Decimal("200000")),
@@ -272,12 +272,62 @@ def test_generate_proposal_over_budget_raises_generation_error() -> None:
         ],
         total_cost=Decimal("600000"),
     )
-    openai_client = _fake_openai(_completion(parsed=over_budget))
+
+
+def test_generate_proposal_retries_once_after_over_budget() -> None:
+    client = _client()
+    first = _over_budget_proposal()
+    second = _proposal()
+    openai_client = _fake_openai()
+    openai_client.chat.completions.parse.side_effect = [
+        _completion(parsed=first, content=first.model_dump_json()),
+        _completion(parsed=second, content=second.model_dump_json()),
+    ]
+
+    result = generate_proposal(client, openai_client=openai_client, model="test-model")
+
+    assert result == second
+    assert openai_client.chat.completions.parse.call_count == 2
+    retry_messages = openai_client.chat.completions.parse.call_args_list[1].kwargs["messages"]
+    retry_text = str(retry_messages)
+    assert retry_messages[-2]["role"] == "assistant"
+    assert retry_messages[-1]["role"] == "user"
+    assert "600000" in retry_text
+    assert "500000" in retry_text
+
+
+def test_generate_proposal_over_budget_twice_raises_generation_error() -> None:
+    over_budget = _over_budget_proposal()
+    openai_client = _fake_openai()
+    openai_client.chat.completions.parse.side_effect = [
+        _completion(parsed=over_budget, content=over_budget.model_dump_json()),
+        _completion(parsed=over_budget, content=over_budget.model_dump_json()),
+    ]
 
     with pytest.raises(GenerationError, match="600000") as exc_info:
         generate_proposal(_client(), openai_client=openai_client, model="test-model")
 
+    assert openai_client.chat.completions.parse.call_count == 2
     assert "500000" in str(exc_info.value)
+    assert _FAKE_API_KEY not in str(exc_info.value)
+
+
+def test_generate_proposal_retries_when_total_differs_from_stages() -> None:
+    mismatched = _proposal(total_cost=Decimal("250000"))
+    valid = _proposal()
+    openai_client = _fake_openai()
+    openai_client.chat.completions.parse.side_effect = [
+        _completion(parsed=mismatched, content=mismatched.model_dump_json()),
+        _completion(parsed=valid, content=valid.model_dump_json()),
+    ]
+
+    result = generate_proposal(_client(), openai_client=openai_client, model="test-model")
+
+    assert result == valid
+    assert openai_client.chat.completions.parse.call_count == 2
+    retry_text = str(openai_client.chat.completions.parse.call_args_list[1].kwargs["messages"])
+    assert "250000" in retry_text
+    assert "300000" in retry_text
 
 
 @pytest.mark.parametrize(
