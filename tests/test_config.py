@@ -89,3 +89,32 @@ def test_get_settings_returns_settings_instance(isolated_env: Path) -> None:
 
     assert isinstance(settings, Settings)
     assert settings.openai_api_key is None
+
+
+@pytest.mark.parametrize("raw", ["", "   ", "\t"])
+def test_empty_optional_env_values_become_none(
+    isolated_env: Path, monkeypatch: pytest.MonkeyPatch, raw: str
+) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", raw)
+    monkeypatch.setenv("OPENAI_MODEL", raw)
+    monkeypatch.setenv("OPENAI_BASE_URL", raw)
+
+    settings = Settings(_env_file=None)
+
+    assert settings.openai_api_key is None
+    assert settings.openai_model is None
+    assert settings.openai_base_url is None
+
+
+def test_empty_optional_env_file_values_become_none(isolated_env: Path) -> None:
+    env_file = isolated_env / ".env"
+    env_file.write_text(
+        "OPENAI_API_KEY=\nOPENAI_MODEL=   \nOPENAI_BASE_URL=\n",
+        encoding="utf-8",
+    )
+
+    settings = Settings()
+
+    assert settings.openai_api_key is None
+    assert settings.openai_model is None
+    assert settings.openai_base_url is None
