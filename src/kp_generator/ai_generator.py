@@ -25,6 +25,8 @@ from kp_generator.models import Client, ProposalContent, WorkStage
 _DRY_RUN_BUDGET_SHARE = Decimal("0.90")
 _DRY_RUN_STAGE_SHARES = (Decimal("0.30"), Decimal("0.50"))
 _WHOLE_RUBLE = Decimal("1")
+_THOUSAND_RUBLES = Decimal("1000")
+_ROUND_POOL_FROM = Decimal("10000")
 _OPENAI_TIMEOUT_SECONDS = 60
 _OPENAI_MAX_RETRIES = 2
 _API_ERROR_DETAIL_LIMIT = 300
@@ -128,8 +130,9 @@ def generate_proposal(client: Client, *, openai_client: OpenAI, model: str) -> P
 def dry_run_proposal(client: Client) -> ProposalContent:
     """Return a deterministic proposal stub without calling the OpenAI API.
 
-    Stage prices are 30% and 50% of 90% of the client budget, quantized down
-    to whole rubles; the last stage takes the remainder so the total is exact
+    Stage prices are 30% and 50% of 90% of the client budget. When that pool
+    is at least 10 000 rubles it is rounded down to thousands, otherwise to
+    whole rubles; the last stage takes the remainder so the total is exact
     and never exceeds the budget.
     """
     prices = _dry_run_stage_prices(client.budget)
@@ -184,12 +187,19 @@ def dry_run_proposal(client: Client) -> ProposalContent:
 
 
 def _dry_run_stage_prices(budget: Decimal) -> tuple[Decimal, Decimal, Decimal]:
-    """Split 90% of the budget into three whole-ruble stage prices."""
+    """Split 90% of the budget into three stage prices with an exact remainder."""
     pool = (budget * _DRY_RUN_BUDGET_SHARE).quantize(_WHOLE_RUBLE, rounding=ROUND_DOWN)
-    first = (pool * _DRY_RUN_STAGE_SHARES[0]).quantize(_WHOLE_RUBLE, rounding=ROUND_DOWN)
-    second = (pool * _DRY_RUN_STAGE_SHARES[1]).quantize(_WHOLE_RUBLE, rounding=ROUND_DOWN)
+    quantum = _THOUSAND_RUBLES if pool >= _ROUND_POOL_FROM else _WHOLE_RUBLE
+    pool = _round_down_to(pool, quantum)
+    first = _round_down_to(pool * _DRY_RUN_STAGE_SHARES[0], quantum)
+    second = _round_down_to(pool * _DRY_RUN_STAGE_SHARES[1], quantum)
     third = pool - first - second
     return first, second, third
+
+
+def _round_down_to(amount: Decimal, quantum: Decimal) -> Decimal:
+    """Round a non-negative amount down to a multiple of ``quantum``."""
+    return (amount // quantum) * quantum
 
 
 def _parse_proposal(

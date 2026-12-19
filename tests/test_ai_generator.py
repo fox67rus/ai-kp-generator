@@ -80,6 +80,24 @@ def test_dry_run_proposal_total_matches_stages_and_fits_budget(budget: Decimal) 
     assert all(stage.price == stage.price.to_integral_value() for stage in proposal.stages)
 
 
+@pytest.mark.parametrize(
+    "budget",
+    [
+        Decimal("100000"),
+        Decimal("350000"),
+        Decimal("777777.77"),
+        Decimal("1200000"),
+    ],
+)
+def test_dry_run_proposal_rounds_large_budget_prices_to_thousands(budget: Decimal) -> None:
+    proposal = dry_run_proposal(_client(budget=budget))
+
+    assert proposal.total_cost == proposal.stages_total()
+    assert proposal.total_cost <= budget
+    assert all(stage.price % Decimal("1000") == 0 for stage in proposal.stages)
+    assert proposal.total_cost % Decimal("1000") == 0
+
+
 def test_dry_run_proposal_is_deterministic() -> None:
     client = _client()
 
