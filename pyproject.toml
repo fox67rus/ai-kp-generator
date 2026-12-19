@@ -32,6 +32,7 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM"]
 
 [dependency-groups]
 dev = [
+    "pypdf>=7.4.2",
     "pytest>=9.2.0",
     "ruff>=0.17.8",
 ]
