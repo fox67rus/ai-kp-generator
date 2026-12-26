@@ -82,9 +82,14 @@ def test_missing_input_file_returns_two_with_clear_message(
     exit_code = main(["--input", str(missing), "--dry-run"])
     captured = capsys.readouterr()
 
+    log_text = (isolated_cli_env / "logs" / "generation.log").read_text(encoding="utf-8")
+    needle = "Файл не найден"
+
     assert exit_code == 2
-    assert "Файл не найден" in captured.err
+    assert captured.err.count(needle) == 1
     assert str(missing) in captured.err
+    assert needle in log_text
+    assert str(missing) in log_text
     assert not (isolated_cli_env / "output").exists() or not list(
         (isolated_cli_env / "output").rglob("*.pdf")
     )

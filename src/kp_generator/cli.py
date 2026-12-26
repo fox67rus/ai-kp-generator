@@ -59,9 +59,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 now=datetime.now().astimezone(),
             )
         except FatalError as exc:
-            message = str(exc)
-            logger.error(message)
-            print(message, file=sys.stderr)
+            logger.error(str(exc))
             return 2
         _print_summary(summary, settings.logs_dir)
         return summary.exit_code
