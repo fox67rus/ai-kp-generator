@@ -17,6 +17,7 @@ from openai import (
 from pydantic import SecretStr, ValidationError
 
 from kp_generator.ai_generator import (
+    SYSTEM_PROMPT,
     GenerationError,
     build_messages,
     create_openai_client,
@@ -237,6 +238,14 @@ def _http_request() -> httpx2.Request:
 
 def _http_response(status_code: int) -> httpx2.Response:
     return httpx2.Response(status_code, request=_http_request())
+
+
+def test_system_prompt_requires_client_value_benefits() -> None:
+    prompt = SYSTEM_PROMPT.lower()
+    assert "выгоды" in prompt
+    assert "ценность для клиента" in prompt
+    assert "бюджет" in prompt
+    assert "ниже бюджета" in prompt
 
 
 def test_build_messages_include_client_data() -> None:
