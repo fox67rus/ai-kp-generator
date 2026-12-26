@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -25,6 +24,7 @@ from reportlab.platypus import (
     TableStyle,
 )
 
+from kp_generator.formatting import format_money
 from kp_generator.models import Client, ProposalContent
 
 FONT_REGULAR = "DejaVuSans"
@@ -34,9 +34,6 @@ _FONT_FILES = (
     (FONT_REGULAR, "DejaVuSans.ttf"),
     (FONT_BOLD, "DejaVuSans-Bold.ttf"),
 )
-_MONEY_QUANTUM = Decimal("0.01")
-# DejaVu Sans 2.37 includes U+20BD RUBLE SIGN in both regular and bold faces.
-_CURRENCY_SIGN = "₽"
 _PAGE_MARGIN = 18 * mm
 _FOOTER_BOTTOM = 10 * mm
 _BOTTOM_MARGIN = 22 * mm
@@ -78,23 +75,6 @@ def register_fonts(fonts_dir: Path) -> None:
         italic=FONT_REGULAR,
         boldItalic=FONT_BOLD,
     )
-
-
-def format_money(amount: Decimal) -> str:
-    """Format a ruble amount as ``500 000 ₽`` or ``1 200 000,50 ₽``.
-
-    Whole amounts omit the fractional part. Other values use two decimal
-    places with a comma. Thousands are grouped with a regular space.
-    """
-    quantized = Decimal(amount).quantize(_MONEY_QUANTUM, rounding=ROUND_HALF_UP)
-    sign = "-" if quantized < 0 else ""
-    absolute = abs(quantized)
-    whole = int(absolute)
-    grouped = f"{whole:,}".replace(",", " ")
-    cents = int((absolute - Decimal(whole)) * 100)
-    if cents == 0:
-        return f"{sign}{grouped} {_CURRENCY_SIGN}"
-    return f"{sign}{grouped},{cents:02d} {_CURRENCY_SIGN}"
 
 
 def escape_paragraph(text: str) -> str:
