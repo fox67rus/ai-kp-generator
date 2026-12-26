@@ -16,6 +16,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 from reportlab.platypus import (
     HRFlowable,
+    KeepTogether,
     ListFlowable,
     Paragraph,
     SimpleDocTemplate,
@@ -34,9 +35,9 @@ _FONT_FILES = (
     (FONT_REGULAR, "DejaVuSans.ttf"),
     (FONT_BOLD, "DejaVuSans-Bold.ttf"),
 )
-_PAGE_MARGIN = 18 * mm
+_PAGE_MARGIN = 16 * mm
 _FOOTER_BOTTOM = 10 * mm
-_BOTTOM_MARGIN = 22 * mm
+_BOTTOM_MARGIN = 16 * mm
 _ZEBRA_COLOR = colors.HexColor("#F4F7FA")
 _CTA_BACKGROUND = colors.HexColor("#EAF1F8")
 _GRID_COLOR = colors.HexColor("#D0D7DE")
@@ -134,10 +135,10 @@ def _build_styles() -> dict[str, ParagraphStyle]:
         "title": ParagraphStyle(
             "ProposalTitle",
             fontName=FONT_BOLD,
-            fontSize=16,
-            leading=20,
+            fontSize=15,
+            leading=18,
             textColor=colors.HexColor("#1A1A1A"),
-            spaceAfter=4,
+            spaceAfter=3,
         ),
         "date": ParagraphStyle(
             "ProposalDate",
@@ -145,22 +146,23 @@ def _build_styles() -> dict[str, ParagraphStyle]:
             fontSize=9,
             leading=12,
             textColor=_MUTED_COLOR,
-            spaceAfter=6,
+            spaceAfter=4,
         ),
         "heading": ParagraphStyle(
             "SectionHeading",
             fontName=FONT_BOLD,
             fontSize=12,
-            leading=16,
+            leading=15,
             textColor=ACCENT_COLOR,
-            spaceBefore=10,
-            spaceAfter=4,
+            spaceBefore=6,
+            spaceAfter=3,
+            keepWithNext=True,
         ),
         "body": ParagraphStyle(
             "Body",
             fontName=FONT_REGULAR,
             fontSize=10,
-            leading=14,
+            leading=13,
             textColor=colors.HexColor("#1A1A1A"),
             alignment=TA_LEFT,
         ),
@@ -197,14 +199,14 @@ def _build_styles() -> dict[str, ParagraphStyle]:
             "TableCell",
             fontName=FONT_REGULAR,
             fontSize=9,
-            leading=12,
+            leading=11,
             textColor=colors.HexColor("#1A1A1A"),
         ),
         "td_right": ParagraphStyle(
             "TableCellRight",
             fontName=FONT_REGULAR,
             fontSize=9,
-            leading=12,
+            leading=11,
             alignment=TA_RIGHT,
             textColor=colors.HexColor("#1A1A1A"),
         ),
@@ -212,7 +214,7 @@ def _build_styles() -> dict[str, ParagraphStyle]:
             "TableCellBoldRight",
             fontName=FONT_BOLD,
             fontSize=9,
-            leading=12,
+            leading=11,
             alignment=TA_RIGHT,
             textColor=colors.HexColor("#1A1A1A"),
         ),
@@ -220,7 +222,7 @@ def _build_styles() -> dict[str, ParagraphStyle]:
             "CallToAction",
             fontName=FONT_REGULAR,
             fontSize=10,
-            leading=14,
+            leading=13,
             textColor=colors.HexColor("#1A1A1A"),
         ),
     }
@@ -244,10 +246,10 @@ def _build_story(
             thickness=1.5,
             color=ACCENT_COLOR,
             spaceBefore=0,
-            spaceAfter=10,
+            spaceAfter=6,
         ),
         _client_table(client, styles, content_width),
-        Spacer(1, 8),
+        Spacer(1, 6),
         Paragraph(escape_paragraph(proposal.greeting), styles["body"]),
         Paragraph("Задача", styles["heading"]),
         Paragraph(escape_paragraph(proposal.problem_summary), styles["body"]),
@@ -255,19 +257,26 @@ def _build_story(
         Paragraph(escape_paragraph(proposal.solution), styles["body"]),
         Paragraph("Этапы работ", styles["heading"]),
         _stages_table(proposal, styles, content_width),
-        Paragraph("Выгоды", styles["heading"]),
-        ListFlowable(
-            [Paragraph(escape_paragraph(item), styles["body"]) for item in proposal.benefits],
-            bulletType="bullet",
-            start="•",
-            leftIndent=14,
-            bulletFontName=FONT_REGULAR,
-            bulletFontSize=10,
-            spaceBefore=0,
-            spaceAfter=4,
+        KeepTogether(
+            [
+                Paragraph("Выгоды", styles["heading"]),
+                ListFlowable(
+                    [
+                        Paragraph(escape_paragraph(item), styles["body"])
+                        for item in proposal.benefits
+                    ],
+                    bulletType="bullet",
+                    start="•",
+                    leftIndent=14,
+                    bulletFontName=FONT_REGULAR,
+                    bulletFontSize=10,
+                    spaceBefore=0,
+                    spaceAfter=2,
+                ),
+                Paragraph("Следующий шаг", styles["heading"]),
+                _cta_box(proposal.call_to_action, styles, content_width),
+            ]
         ),
-        Paragraph("Следующий шаг", styles["heading"]),
-        _cta_box(proposal.call_to_action, styles, content_width),
     ]
     return story
 
@@ -302,8 +311,8 @@ def _client_table(
                 ("VALIGN", (0, 0), (-1, -1), "TOP"),
                 ("LEFTPADDING", (0, 0), (-1, -1), 8),
                 ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-                ("TOPPADDING", (0, 0), (-1, -1), 5),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
                 ("LINEBELOW", (0, 0), (-1, -2), 0.3, _GRID_COLOR),
                 ("BOX", (0, 0), (-1, -1), 0.4, _GRID_COLOR),
             ]
@@ -369,8 +378,8 @@ def _stages_table(
         ("ALIGN", (3, 1), (3, -1), "RIGHT"),
         ("LEFTPADDING", (0, 0), (-1, -1), 6),
         ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-        ("TOPPADDING", (0, 0), (-1, -1), 5),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
         ("GRID", (0, 0), (-1, -1), 0.3, _GRID_COLOR),
         ("BACKGROUND", (0, -1), (-1, -1), _TOTAL_BACKGROUND),
         ("FONTNAME", (0, -1), (-1, -1), FONT_BOLD),
@@ -400,8 +409,8 @@ def _cta_box(
                 ("BOX", (0, 0), (-1, -1), 0.6, ACCENT_COLOR),
                 ("LEFTPADDING", (0, 0), (-1, -1), 10),
                 ("RIGHTPADDING", (0, 0), (-1, -1), 10),
-                ("TOPPADDING", (0, 0), (-1, -1), 8),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+                ("TOPPADDING", (0, 0), (-1, -1), 6),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
                 ("VALIGN", (0, 0), (-1, -1), "TOP"),
             ]
         )
