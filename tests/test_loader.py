@@ -243,3 +243,18 @@ def test_sample_clients_csv_loads_five_valid_clients() -> None:
     assert any('"' in name for name in names)
     assert any("/" in name for name in names)
     assert all(client.budget > 0 for client in result.clients)
+
+
+def test_sample_clients_xlsx_matches_csv() -> None:
+    data_dir = Path(__file__).resolve().parents[1] / "data"
+    csv_result = load_clients(data_dir / "sample_clients.csv")
+    xlsx_result = load_clients(data_dir / "sample_clients.xlsx")
+
+    assert len(xlsx_result.clients) == 5
+    assert xlsx_result.errors == []
+    assert [client.company_name for client in xlsx_result.clients] == [
+        client.company_name for client in csv_result.clients
+    ]
+    assert [client.budget for client in xlsx_result.clients] == [
+        client.budget for client in csv_result.clients
+    ]
