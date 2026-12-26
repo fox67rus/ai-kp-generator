@@ -60,6 +60,13 @@ def test_dry_run_proposal_returns_valid_content() -> None:
     assert proposal.total_cost <= client.budget
 
 
+def test_dry_run_proposal_formats_budget_in_solution() -> None:
+    proposal = dry_run_proposal(_client())
+
+    assert "500 000 ₽" in proposal.solution
+    assert "500000 руб." not in proposal.solution
+
+
 @pytest.mark.parametrize(
     "budget",
     [

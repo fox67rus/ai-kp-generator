@@ -20,6 +20,7 @@ from openai import (
 from pydantic import ValidationError
 
 from kp_generator.config import Settings
+from kp_generator.formatting import format_money
 from kp_generator.models import Client, ProposalContent, WorkStage
 
 _DRY_RUN_BUDGET_SHARE = Decimal("0.90")
@@ -178,7 +179,7 @@ def dry_run_proposal(client: Client) -> ProposalContent:
         problem_summary=f"Компания {client.company_name} описала потребность: {client.needs}.",
         solution=(
             f"Предлагаем закрыть задачу «{client.needs}» поэтапно, "
-            f"уложившись в бюджет {client.budget} руб."
+            f"уложившись в бюджет {format_money(client.budget)}."
         ),
         stages=stages,
         total_cost=total_cost,
