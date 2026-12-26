@@ -32,6 +32,12 @@ _OPENAI_MAX_RETRIES = 2
 _API_ERROR_DETAIL_LIMIT = 300
 _API_KEY_RE = re.compile(r"sk-[A-Za-z0-9_\-]{8,}")
 
+
+def redact_api_keys(text: str) -> str:
+    """Replace API-key-like tokens with a masked placeholder."""
+    return _API_KEY_RE.sub("sk-***", text)
+
+
 SYSTEM_PROMPT = """\
 Ты составляешь персональное коммерческое предложение (КП) на русском языке \
 для небольшой B2B-сервисной компании.
@@ -309,7 +315,7 @@ def _safe_api_error_detail(message: str | None) -> str:
     """Redact API-key-like tokens and truncate server error text."""
     if not message:
         return ""
-    redacted = _API_KEY_RE.sub("sk-***", message.strip())
+    redacted = redact_api_keys(message.strip())
     if len(redacted) <= _API_ERROR_DETAIL_LIMIT:
         return redacted
     return redacted[:_API_ERROR_DETAIL_LIMIT].rstrip() + "…"
