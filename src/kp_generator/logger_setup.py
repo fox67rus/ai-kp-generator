@@ -1,9 +1,13 @@
-"""Configure generation logging for the proposal pipeline."""
+"""Configure generation logging and the proposal history registry."""
 
 from __future__ import annotations
 
+import csv
 import logging
 import sys
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
 from pathlib import Path
 
 from kp_generator.ai_generator import redact_api_keys
@@ -17,6 +21,16 @@ _STATUS_LEVELS = {
     "error": logging.ERROR,
     "skipped": logging.WARNING,
 }
+_HISTORY_HEADER = (
+    "Дата",
+    "Компания",
+    "Контактное лицо",
+    "Бюджет",
+    "Путь к PDF",
+    "Модель",
+)
+_UTF8_BOM = "\ufeff"
+_BUDGET_QUANTUM = Decimal("0.01")
 
 
 class SecretMaskFilter(logging.Filter):
@@ -103,6 +117,71 @@ def log_generation(
     if error:
         parts.append(f"Ошибка: {error}")
     logger.log(level, " | ".join(parts))
+
+
+@dataclass(frozen=True)
+class HistoryRecord:
+    """One successful proposal stored in ``history.csv``.
+
+    ``created_at`` must be timezone-aware. ``model`` is the OpenAI model name
+    or ``dry-run`` when the caller generated a stub without the API.
+    """
+
+    created_at: datetime
+    company: str
+    contact: str
+    budget: Decimal
+    pdf_path: Path
+    model: str
+
+    def __post_init__(self) -> None:
+        """Reject naive timestamps so history dates always include an offset."""
+        if (
+            self.created_at.tzinfo is None
+            or self.created_at.tzinfo.utcoffset(self.created_at) is None
+        ):
+            raise ValueError("created_at должен содержать часовой пояс")
+
+
+def append_history(history_path: Path, record: HistoryRecord) -> None:
+    """Append one successful proposal to the Excel-friendly history registry.
+
+    Writes a UTF-8 BOM and the header only when the file is created or empty.
+    Failed and skipped clients are not stored here; they are recorded only in
+    ``generation.log``.
+    """
+    history_path = Path(history_path)
+    history_path.parent.mkdir(parents=True, exist_ok=True)
+    write_header = not history_path.exists() or history_path.stat().st_size == 0
+    mode = "w" if write_header else "a"
+    with history_path.open(mode, encoding="utf-8", newline="") as handle:
+        if write_header:
+            handle.write(_UTF8_BOM)
+        writer = csv.writer(handle, delimiter=";")
+        if write_header:
+            writer.writerow(_HISTORY_HEADER)
+        writer.writerow(_history_row(record))
+
+
+def format_history_budget(budget: Decimal) -> str:
+    """Format a budget for Excel RU: comma decimals and no thousands separator."""
+    quantized = Decimal(budget).quantize(_BUDGET_QUANTUM)
+    if quantized == quantized.to_integral_value():
+        return str(int(quantized))
+    whole, fraction = format(quantized, "f").split(".")
+    return f"{whole},{fraction}"
+
+
+def _history_row(record: HistoryRecord) -> tuple[str, str, str, str, str, str]:
+    """Convert a history record to CSV cells."""
+    return (
+        record.created_at.isoformat(timespec="seconds"),
+        record.company,
+        record.contact,
+        format_history_budget(record.budget),
+        str(record.pdf_path),
+        record.model,
+    )
 
 
 def _attach_handler(

@@ -1,16 +1,25 @@
+import csv
 import logging
 import sys
 from collections.abc import Iterator
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
 from kp_generator.logger_setup import (
     LOGGER_NAME,
+    HistoryRecord,
+    append_history,
     close_logging,
+    format_history_budget,
     log_generation,
     setup_logging,
 )
+
+_MSK = timezone(timedelta(hours=3))
+_CREATED_AT = datetime(2026, 12, 26, 11, 36, 0, tzinfo=_MSK)
 
 _FAKE_KEY = "sk-abcdefghijklmnop123"
 
@@ -132,3 +141,98 @@ def test_logger_does_not_propagate(tmp_path: Path) -> None:
 
     assert logger.name == LOGGER_NAME
     assert logger.propagate is False
+
+
+def _history_record(**overrides: object) -> HistoryRecord:
+    data: dict[str, object] = {
+        "created_at": _CREATED_AT,
+        "company": 'ООО "ТехноСтрой"',
+        "contact": "Мария Ковалева",
+        "budget": Decimal("500000"),
+        "pdf_path": Path("output") / "ООО_ТехноСтрой" / "KP_ООО_ТехноСтрой_2026-12-26.pdf",
+        "model": "dry-run",
+    }
+    data.update(overrides)
+    return HistoryRecord(**data)  # type: ignore[arg-type]
+
+
+def _read_history_rows(history_path: Path) -> list[list[str]]:
+    with history_path.open(encoding="utf-8-sig", newline="") as handle:
+        return list(csv.reader(handle, delimiter=";"))
+
+
+def test_append_history_writes_header_and_bom_once(tmp_path: Path) -> None:
+    history_path = tmp_path / "logs" / "history.csv"
+
+    for index in range(3):
+        append_history(
+            history_path,
+            _history_record(company=f"Компания {index + 1}"),
+        )
+
+    raw = history_path.read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf")
+    assert raw.count(b"\xef\xbb\xbf") == 1
+
+    text = history_path.read_text(encoding="utf-8-sig")
+    assert text.count("Дата;Компания;Контактное лицо;Бюджет;Путь к PDF;Модель") == 1
+
+    rows = _read_history_rows(history_path)
+    assert rows[0] == [
+        "Дата",
+        "Компания",
+        "Контактное лицо",
+        "Бюджет",
+        "Путь к PDF",
+        "Модель",
+    ]
+    assert len(rows) == 4
+    assert rows[1][0] == "2026-12-26T11:36:00+03:00"
+    assert rows[1][5] == "dry-run"
+
+
+def test_append_history_round_trips_quotes_and_semicolons(tmp_path: Path) -> None:
+    history_path = tmp_path / "history.csv"
+    company = 'ООО "Рога; Копыта"'
+    contact = 'Анна "И" Петрова'
+
+    append_history(history_path, _history_record(company=company, contact=contact))
+
+    rows = _read_history_rows(history_path)
+    assert rows[1][1] == company
+    assert rows[1][2] == contact
+
+
+@pytest.mark.parametrize(
+    ("budget", "expected"),
+    [
+        (Decimal("500000"), "500000"),
+        (Decimal("1200000.50"), "1200000,50"),
+        (Decimal("1200000.5"), "1200000,50"),
+        (Decimal("999"), "999"),
+    ],
+)
+def test_history_budget_formatting(tmp_path: Path, budget: Decimal, expected: str) -> None:
+    history_path = tmp_path / "history.csv"
+
+    append_history(history_path, _history_record(budget=budget))
+
+    rows = _read_history_rows(history_path)
+    assert rows[1][3] == expected
+    assert format_history_budget(budget) == expected
+
+
+def test_history_record_rejects_naive_datetime() -> None:
+    with pytest.raises(ValueError, match="часовой пояс"):
+        _history_record(created_at=datetime(2026, 12, 26, 11, 36, 0))
+
+
+def test_history_csv_is_readable_as_utf8_sig(tmp_path: Path) -> None:
+    history_path = tmp_path / "history.csv"
+    append_history(history_path, _history_record())
+
+    decoded = history_path.read_bytes().decode("utf-8-sig")
+    rows = list(csv.reader(decoded.splitlines(), delimiter=";"))
+    assert rows[1][1] == 'ООО "ТехноСтрой"'
+    assert rows[1][2] == "Мария Ковалева"
+    assert "ТехноСтрой" in decoded
